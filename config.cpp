@@ -55,11 +55,6 @@ void Handset::loadGlobalSettings(bool initialize) {
     addNumericParam(idx, 0, CRSF_UINT16, "Long Press", globalSettings.auxLongPress, 300, 5000, 100, "ms");
     idx++;
 
-    // 电池电压校准系数，默认VOLTAGE_SCALE宏定义值(454)
-    globalSettings.voltageScale = configPrefs.getUShort("Volt Scale", VOLTAGE_SCALE);
-    addNumericParam(idx, 0, CRSF_UINT16, "Volt Scale", globalSettings.voltageScale, 100, 2000, 5, "");
-    idx++;
-
     // --- 车辆使用的油门和方向通道菜单 ---
     const char* folderLabels[2] = {"Throttle", "Rud/Yaw"};
     const char* shortLabels[2]  = {"Thr", "Yaw"};
@@ -166,6 +161,12 @@ void Handset::loadGlobalSettings(bool initialize) {
             globalSettings.mixSpin = configPrefs.getBool("Mix Spin", true);
             addChoiceParam(idx++, mixFolder, "Mix Spin", {"Off", "On"},
                            globalSettings.mixSpin ? 1 : 0, 0, 1);
+
+            // 根菜单顺序：油门 -> 混控 -> 电压校准 -> 方向。
+            globalSettings.voltageScale = configPrefs.getUShort("Volt Scale", VOLTAGE_SCALE);
+            addNumericParam(idx, 0, CRSF_UINT16, "Volt Scale",
+                            globalSettings.voltageScale, 100, 2000, 5, "");
+            idx++;
         }
 
         // 菜单项标签会作为 NVS 键名，长度需小于 15 字符。

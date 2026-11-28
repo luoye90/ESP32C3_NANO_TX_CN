@@ -107,10 +107,6 @@ void nextScreen() {
 void drawHomeScreen(float voltage, bool aircraftVoltage, int telemetryState,
                     uint8_t uplinkLQ, int16_t channels[],
                     int16_t minChannelValue, int16_t maxChannelValue) {
-    // aircraftVoltage 由主程序用于区分显示的是本机电压还是飞机回传电压。
-    // 当前主页只负责显示传入的 voltage 数值，保留该参数以匹配主程序接口。
-    (void)aircraftVoltage;
-
     // 每次从空白画布重新绘制主页，再一次性发送整张画面。
     // 这样 R0/R2 都不依赖局部刷新区域的坐标换算。
     display.clearBuffer();
@@ -121,11 +117,18 @@ void drawHomeScreen(float voltage, bool aircraftVoltage, int telemetryState,
     // ==========================================
     display.setFont(u8g2_font_logisoso16_tf);
     display.setCursor(6 + OLED_X_OFFSET, 16 + OLED_Y_OFFSET);
-    display.print(voltage, 1);
+    const bool aircraftVoltageUnavailable = aircraftVoltage && voltage < 1.0f;
+    if (aircraftVoltageUnavailable) {
+        display.print("--");
+    } else {
+        display.print(voltage, 1);
+    }
 
-    display.setFont(u8g2_font_tiny5duo_tf);
-    display.setCursor(display.getCursorX() + 2, 10 + OLED_Y_OFFSET);
-    display.print("v");
+    if (!aircraftVoltageUnavailable) {
+        display.setFont(u8g2_font_tiny5duo_tf);
+        display.setCursor(display.getCursorX() + 2, 10 + OLED_Y_OFFSET);
+        display.print("v");
+    }
 
     // ==========================================
     // 2. TOP RIGHT: LINK / TELEMETRY STATUS
@@ -245,26 +248,28 @@ void drawElrsStatsScreen(const ELRS& elrs) {
 
 void drawChannelOutputsScreen(int16_t channels[], int16_t min, int16_t max) {
     display.clearBuffer();
+    display.setDrawColor(1);
     display.setFont(u8g2_font_5x7_tr); 
     drawUiStr(OLED_X_OFFSET + 0, OLED_Y_OFFSET + 7, "Channel Output");
 
-    const char* labels[] = {"A", "E", "T", "R"};
-    const int16_t startX = OLED_X_OFFSET + 10;                     
+    const char* labels[] = {"T", "R"};
+    const uint8_t channelIndexes[] = {THR, RUD};
+    const int16_t startX = OLED_X_OFFSET + 8;
     const int16_t endX = OLED_X_OFFSET + 70;                       
     const int16_t midX = startX + (endX - startX) / 2; 
     const int16_t barHeight = 3;                   
     
-    for (uint8_t i = 0; i < 4; i++) {
-        int16_t y = OLED_Y_OFFSET + 14 + (i * 8); 
+    for (uint8_t i = 0; i < 2; i++) {
+        int16_t y = OLED_Y_OFFSET + 17 + (i * 6);
         drawUiStr(OLED_X_OFFSET + 0, y + 3, labels[i]);
         
-        // 绘制刻度框架（左/中/右三条竖线 + 横线）
+        // 绘制紧凑刻度框架，给标题和底部开关状态留出空间。
         display.drawHLine(startX, y, endX - startX + 1);
-        display.drawVLine(startX, y - 2, 5);
-        display.drawVLine(midX, y - 2, 5);
-        display.drawVLine(endX, y - 2, 5);
+        display.drawVLine(startX, y - 1, 3);
+        display.drawVLine(midX, y - 1, 3);
+        display.drawVLine(endX, y - 1, 3);
         
-        int16_t currentVal = constrain(channels[i], min, max);
+        int16_t currentVal = constrain(channels[channelIndexes[i]], min, max);
         // 从中点向两侧延伸的柱状图
         int16_t currentX = startX + (int32_t)(currentVal - min) * (endX - startX) / (max - min);
         if (currentX > midX) {
@@ -273,6 +278,28 @@ void drawChannelOutputsScreen(int16_t channels[], int16_t min, int16_t max) {
             display.drawBox(currentX, y - 1, midX - currentX + 1, barHeight);
         }
     }
+
+    const uint8_t buttonChannels[] = {AUX1, AUX2, AUX3};
+    const char* buttonLabels[] = {"CH5", "CH6", "CH7"};
+    const int16_t buttonX[] = {
+        OLED_X_OFFSET, OLED_X_OFFSET + 26, OLED_X_OFFSET + 52
+    };
+    const int16_t switchThreshold = (min + max) / 2;
+    const int16_t labelY = OLED_Y_OFFSET + 33;
+    const int16_t stateY = OLED_Y_OFFSET + 39;
+    for (uint8_t i = 0; i < 3; i++) {
+        display.drawStr(buttonX[i], labelY, buttonLabels[i]);
+        const int16_t iconX = buttonX[i] +
+            (display.getStrWidth(buttonLabels[i]) - 5) / 2;
+        if (channels[buttonChannels[i]] > switchThreshold) {
+            display.drawLine(iconX, stateY - 2, iconX + 1, stateY);
+            display.drawLine(iconX + 1, stateY, iconX + 4, stateY - 4);
+        } else {
+            display.drawLine(iconX, stateY - 4, iconX + 4, stateY);
+            display.drawLine(iconX + 4, stateY - 4, iconX, stateY);
+        }
+    }
+
     display.sendBuffer();
     lastScreen = currentScreen;
 }
