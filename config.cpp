@@ -60,16 +60,24 @@ void Handset::loadGlobalSettings(bool initialize) {
     addNumericParam(idx, 0, CRSF_UINT16, "Volt Scale", globalSettings.voltageScale, 100, 2000, 5, "");
     idx++;
 
-    // --- 四通道动态子菜单构建 ---
-    // 每个通道生成一个文件夹，内含反向/行程/曲线等子项
-    const char* folderLabels[4] = {"Ail/Roll", "Ele/Pitch", "Throttle", "Rud/Yaw"};
-    const char* shortLabels[4]  = {"Ail", "Ele", "Thr", "Yaw"};
+    // --- 车辆使用的油门和方向通道菜单 ---
+    const char* folderLabels[2] = {"Throttle", "Rud/Yaw"};
+    const char* shortLabels[2]  = {"Thr", "Yaw"};
     char keyBuf[15]; // NVS键名缓冲（NVS键名最长15字符）
-    
-    for (uint8_t ch = 0; ch < 4; ch++) {
+
+    // AIL/ELE 输出仍保留为标准 CRSF 通道，但车辆菜单不提供对应设置。
+    for (uint8_t ch = AIL; ch < THR; ch++) {
+        globalSettings.reverse[ch] = false;
+        globalSettings.limit[ch] = 100;
+        globalSettings.expo[ch] = 0;
+        globalSettings.trim[ch] = 0;
+    }
+
+    for (uint8_t ch = THR; ch <= RUD; ch++) {
+        const uint8_t menuChannel = ch - THR;
         int currentFolderID = idx; // 记录当前通道文件夹的索引作为父级ID
 
-        addFolder(idx, 0, folderLabels[ch]);
+        addFolder(idx, 0, folderLabels[menuChannel]);
         idx++;
 
         // 油门通道专属设置：中点居中开关
@@ -80,90 +88,88 @@ void Handset::loadGlobalSettings(bool initialize) {
         }
 
         // 通道反向
-        snprintf(keyBuf, sizeof(keyBuf), "%s Reverse", shortLabels[ch]);
+        snprintf(keyBuf, sizeof(keyBuf), "%s Reverse", shortLabels[menuChannel]);
         globalSettings.reverse[ch] = configPrefs.getBool(keyBuf, false);
         addChoiceParam(idx, currentFolderID, keyBuf, {"Normal","Reverse"}, globalSettings.reverse[ch], 0, 1);
         idx++;
 
         // 通道行程限制(%)，默认100%
-        snprintf(keyBuf, sizeof(keyBuf), "%s Limit", shortLabels[ch]);
+        snprintf(keyBuf, sizeof(keyBuf), "%s Limit", shortLabels[menuChannel]);
         globalSettings.limit[ch] = configPrefs.getUChar(keyBuf, 100);
         addNumericParam(idx, currentFolderID, CRSF_UINT8, keyBuf, globalSettings.limit[ch], 10, 100, 10, "%");
         idx++;
 
         // 通道指数曲线(Expo)，默认0%线性
-        snprintf(keyBuf, sizeof(keyBuf), "%s Expo", shortLabels[ch]);
+        snprintf(keyBuf, sizeof(keyBuf), "%s Expo", shortLabels[menuChannel]);
         globalSettings.expo[ch] = configPrefs.getUChar(keyBuf, 0);
         addNumericParam(idx, currentFolderID, CRSF_UINT8, keyBuf, globalSettings.expo[ch], 0, 100, 5, "%");
         idx++;    
 
-        if (ch == THR || ch == RUD) {
-            const char* trimKey = (ch == THR) ? "Thr Trim" : "Yaw Trim";
-            globalSettings.trim[ch] = configPrefs.getChar(trimKey, 0);
-            addNumericParam(idx, currentFolderID, CRSF_INT8, trimKey,
-                            globalSettings.trim[ch], -100, 100, 1, "");
-            idx++;
+        const char* trimKey = (ch == THR) ? "Thr Trim" : "Yaw Trim";
+        globalSettings.trim[ch] = configPrefs.getChar(trimKey, 0);
+        addNumericParam(idx, currentFolderID, CRSF_INT8, trimKey,
+                        globalSettings.trim[ch], -100, 100, 1, "");
+        idx++;
+
+        if (ch == THR) {
+            // --- Differential mixer menu ---
+            // Channel numbers are 1-12. Defaults: throttle CH3, steering CH4, outputs CH1/CH2.
+            const std::vector<const char*> channelChoices = {
+                "", "CH1", "CH2", "CH3", "CH4", "CH5", "CH6",
+                "CH7", "CH8", "CH9", "CH10", "CH11", "CH12"
+            };
+
+            int mixFolder = idx;
+            addFolder(idx++, 0, "Mixing");
+
+            globalSettings.mixMode = configPrefs.getUChar("Mix Mode", 0);
+            if (globalSettings.mixMode > 2) globalSettings.mixMode = 0;
+            addChoiceParam(idx++, mixFolder, "Mix Mode",
+                           {"Off", "Differential", "Custom"},
+                           globalSettings.mixMode, 0, 2);
+
+            globalSettings.mixThrottleInput = configPrefs.getUChar("Mix Thr In", 3);
+            if (globalSettings.mixThrottleInput < 1 || globalSettings.mixThrottleInput > 12)
+                globalSettings.mixThrottleInput = 3;
+            addChoiceParam(idx++, mixFolder, "Mix Thr In", channelChoices,
+                           globalSettings.mixThrottleInput, 1, 12);
+
+            globalSettings.mixSteeringInput = configPrefs.getUChar("Mix Steer In", 4);
+            if (globalSettings.mixSteeringInput < 1 || globalSettings.mixSteeringInput > 12)
+                globalSettings.mixSteeringInput = 4;
+            addChoiceParam(idx++, mixFolder, "Mix Steer In", channelChoices,
+                           globalSettings.mixSteeringInput, 1, 12);
+
+            globalSettings.mixLeftOutput = configPrefs.getUChar("Mix Left Out", 1);
+            if (globalSettings.mixLeftOutput < 1 || globalSettings.mixLeftOutput > 12)
+                globalSettings.mixLeftOutput = 1;
+            addChoiceParam(idx++, mixFolder, "Mix Left Out", channelChoices,
+                           globalSettings.mixLeftOutput, 1, 12);
+
+            globalSettings.mixRightOutput = configPrefs.getUChar("Mix Right Out", 2);
+            if (globalSettings.mixRightOutput < 1 || globalSettings.mixRightOutput > 12)
+                globalSettings.mixRightOutput = 2;
+            addChoiceParam(idx++, mixFolder, "Mix Right Out", channelChoices,
+                           globalSettings.mixRightOutput, 1, 12);
+
+            globalSettings.mixThrottleRate = configPrefs.getUChar("Mix Thr Rate", 100);
+            if (globalSettings.mixThrottleRate > 100) globalSettings.mixThrottleRate = 100;
+            addNumericParam(idx++, mixFolder, CRSF_UINT8, "Mix Thr Rate",
+                            globalSettings.mixThrottleRate, 0, 100, 5, "%");
+
+            globalSettings.mixSteeringRate = configPrefs.getChar("Mix Steer Rate", 100);
+            if (globalSettings.mixSteeringRate < -100) globalSettings.mixSteeringRate = -100;
+            if (globalSettings.mixSteeringRate > 100) globalSettings.mixSteeringRate = 100;
+            addNumericParam(idx++, mixFolder, CRSF_INT8, "Mix Steer Rate",
+                            globalSettings.mixSteeringRate, -100, 100, 5, "%");
+
+            globalSettings.mixSpin = configPrefs.getBool("Mix Spin", true);
+            addChoiceParam(idx++, mixFolder, "Mix Spin", {"Off", "On"},
+                           globalSettings.mixSpin ? 1 : 0, 0, 1);
         }
 
-        // 预留：后续可为所有通道添加更多数组属性设置
-        // 注意：组合后的标签名必须 < 15字符（NVS键名限制）
+        // 菜单项标签会作为 NVS 键名，长度需小于 15 字符。
     }
-
-
-    // --- Differential mixer menu ---
-    // Channel numbers are 1-12. Defaults: throttle CH3, steering CH4, outputs CH1/CH2.
-    const std::vector<const char*> channelChoices = {
-        "", "CH1", "CH2", "CH3", "CH4", "CH5", "CH6",
-        "CH7", "CH8", "CH9", "CH10", "CH11", "CH12"
-    };
-
-    int mixFolder = idx;
-    addFolder(idx++, 0, "Mixing");
-
-    globalSettings.mixMode = configPrefs.getUChar("Mix Mode", 0);
-    if (globalSettings.mixMode > 2) globalSettings.mixMode = 0;
-    addChoiceParam(idx++, mixFolder, "Mix Mode",
-                   {"Off", "Differential", "Custom"},
-                   globalSettings.mixMode, 0, 2);
-
-    globalSettings.mixThrottleInput = configPrefs.getUChar("Mix Thr In", 3);
-    if (globalSettings.mixThrottleInput < 1 || globalSettings.mixThrottleInput > 12)
-        globalSettings.mixThrottleInput = 3;
-    addChoiceParam(idx++, mixFolder, "Mix Thr In", channelChoices,
-                   globalSettings.mixThrottleInput, 1, 12);
-
-    globalSettings.mixSteeringInput = configPrefs.getUChar("Mix Steer In", 4);
-    if (globalSettings.mixSteeringInput < 1 || globalSettings.mixSteeringInput > 12)
-        globalSettings.mixSteeringInput = 4;
-    addChoiceParam(idx++, mixFolder, "Mix Steer In", channelChoices,
-                   globalSettings.mixSteeringInput, 1, 12);
-
-    globalSettings.mixLeftOutput = configPrefs.getUChar("Mix Left Out", 1);
-    if (globalSettings.mixLeftOutput < 1 || globalSettings.mixLeftOutput > 12)
-        globalSettings.mixLeftOutput = 1;
-    addChoiceParam(idx++, mixFolder, "Mix Left Out", channelChoices,
-                   globalSettings.mixLeftOutput, 1, 12);
-
-    globalSettings.mixRightOutput = configPrefs.getUChar("Mix Right Out", 2);
-    if (globalSettings.mixRightOutput < 1 || globalSettings.mixRightOutput > 12)
-        globalSettings.mixRightOutput = 2;
-    addChoiceParam(idx++, mixFolder, "Mix Right Out", channelChoices,
-                   globalSettings.mixRightOutput, 1, 12);
-
-    globalSettings.mixThrottleRate = configPrefs.getUChar("Mix Thr Rate", 100);
-    if (globalSettings.mixThrottleRate > 100) globalSettings.mixThrottleRate = 100;
-    addNumericParam(idx++, mixFolder, CRSF_UINT8, "Mix Thr Rate",
-                    globalSettings.mixThrottleRate, 0, 100, 5, "%");
-
-    globalSettings.mixSteeringRate = configPrefs.getChar("Mix Steer Rate", 100);
-    if (globalSettings.mixSteeringRate < -100) globalSettings.mixSteeringRate = -100;
-    if (globalSettings.mixSteeringRate > 100) globalSettings.mixSteeringRate = 100;
-    addNumericParam(idx++, mixFolder, CRSF_INT8, "Mix Steer Rate",
-                    globalSettings.mixSteeringRate, -100, 100, 5, "%");
-
-    globalSettings.mixSpin = configPrefs.getBool("Mix Spin", true);
-    addChoiceParam(idx++, mixFolder, "Mix Spin", {"Off", "On"},
-                   globalSettings.mixSpin ? 1 : 0, 0, 1);
 
     configPrefs.end(); // 关闭NVS命名空间释放资源
 }
