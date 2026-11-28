@@ -97,6 +97,14 @@ void Handset::loadGlobalSettings(bool initialize) {
         addNumericParam(idx, currentFolderID, CRSF_UINT8, keyBuf, globalSettings.expo[ch], 0, 100, 5, "%");
         idx++;    
 
+        if (ch == THR || ch == RUD) {
+            const char* trimKey = (ch == THR) ? "Thr Trim" : "Yaw Trim";
+            globalSettings.trim[ch] = configPrefs.getChar(trimKey, 0);
+            addNumericParam(idx, currentFolderID, CRSF_INT8, trimKey,
+                            globalSettings.trim[ch], -100, 100, 1, "");
+            idx++;
+        }
+
         // 预留：后续可为所有通道添加更多数组属性设置
         // 注意：组合后的标签名必须 < 15字符（NVS键名限制）
     }

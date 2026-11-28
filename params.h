@@ -10,6 +10,7 @@
 
 // ==================== CRSF 参数系统常量定义 ====================
 #define CRSF_MAX_PARAMS                 32   // 最大参数数量（受限于 ELRS 协议单帧载荷）
+#define PARAM_COLLECTION_CAPACITY       34   // 本地手台菜单需要额外的微调参数槽位
 #define CRSF_MAX_STRING_LEN             32   // 标签/单位/选项文本最大长度
 #define CRSF_MAX_PARAM_DATA_LEN         256  // 值字符串缓冲区大小（用于 INFO/COMMAND 类型）
 
@@ -118,7 +119,7 @@ public:
     void clearParams();             // 清空所有参数
 
 private:
-    crsfParameter params[CRSF_MAX_PARAMS]; // 固定大小参数数组（避免动态分配）
+    crsfParameter params[PARAM_COLLECTION_CAPACITY]; // 固定大小参数数组（避免动态分配）
 };
 
 #endif // PARAMS_H

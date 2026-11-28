@@ -449,9 +449,9 @@ void getAnalogInputs() {
 
 // 必须回到中心区域100ms后才能触发下一次移动(防抖)
 // 摇杆推出阈值(50%行程)后触发一次方向移动
-// 使用右摇杆进行菜单导航:
+// 使用左摇杆的油门/方向轴进行菜单导航:
 // ----- 摇杆菜单导航函数 -----
-// Use right joystick for menu navigation
+// Use left joystick throttle/rudder axes for menu navigation
 // Moving past the threshold (50% throw) will move once in that direction
 // Go back below the threshold for 100ms before you can initiate another move in any direction
 
@@ -459,7 +459,7 @@ void getAnalogInputs() {
 // - 偏移消抖: 摇杆推出后需保持同一方向BTN_SHORT_PRESS时间才触发导航
 // - 居中消抖: 摇杆回到中心后需保持稳定BTN_SHORT_PRESS时间才确认居中
 // 防抖逻辑:
-// 使用右摇杆的上下左右进行菜单导航
+// 使用左摇杆的油门/方向轴进行菜单导航
 // ===== 摇杆菜单导航 =====
 void stickMenuNavigation() {
     // Timers for filtering noise (debouncing)
@@ -475,8 +475,8 @@ void stickMenuNavigation() {
     navigate = 0; // Reset navigate variable at the start of each loop
 
     // Check if joystick is currently physically in the center zone
-    bool stickCentered = (stickValues[RIGHTY] > RC_MIN_COMMAND && stickValues[RIGHTY] < RC_MAX_COMMAND &&
-                               stickValues[RIGHTX]  > RC_MIN_COMMAND && stickValues[RIGHTX]  < RC_MAX_COMMAND);
+    bool stickCentered = (stickValues[LEFTY] > RC_MIN_COMMAND && stickValues[LEFTY] < RC_MAX_COMMAND &&
+                               stickValues[LEFTX]  > RC_MIN_COMMAND && stickValues[LEFTX]  < RC_MAX_COMMAND);
 
     // Handle Center Debouncing
     if (stickCentered) {
@@ -494,10 +494,10 @@ void stickMenuNavigation() {
         
         // Determine current physical direction of deflection
         uint8_t currentDirection = 0;
-        if (stickValues[RIGHTY] >= RC_MAX_COMMAND)       currentDirection = 1; // Up
-        else if (stickValues[RIGHTY] <= RC_MIN_COMMAND)  currentDirection = 2; // Down
-        else if (stickValues[RIGHTX] <= RC_MIN_COMMAND)  currentDirection = 3; // Left
-        else if (stickValues[RIGHTX] >= RC_MAX_COMMAND)  currentDirection = 4; // Right
+        if (stickValues[LEFTY] >= RC_MAX_COMMAND)       currentDirection = 1; // Up - 油门通道
+        else if (stickValues[LEFTY] <= RC_MIN_COMMAND)  currentDirection = 2; // Down - 油门通道
+        else if (stickValues[LEFTX] <= RC_MIN_COMMAND)  currentDirection = 3; // Left - 方向通道
+        else if (stickValues[LEFTX] >= RC_MAX_COMMAND)  currentDirection = 4; // Right - 方向通道
 
         // If the direction changed mid-deflection, reset the deflection timer
         if (currentDirection != pendingDirection) {
@@ -650,6 +650,10 @@ uint16_t processStick(int32_t adcValue, uint8_t chIndex) {
         // Map to CRSF Range and center it on 992
         int32_t crsfScaled = (stickCentered * 820) >> 10;
         crsfOutput = crsfScaled + 992;
+    }
+
+    if (chIndex == THR || chIndex == RUD) {
+        crsfOutput += transmitter.globalSettings.trim[chIndex];
     }
 
     if (crsfOutput < CRSF_DIGITAL_CHANNEL_MIN) crsfOutput = CRSF_DIGITAL_CHANNEL_MIN;
@@ -816,8 +820,12 @@ void getDigitalInputs(){
                     // 保留原来的长按处理位置
                 }
             } else if (pressDuration >= BTN_SHORT_PRESS) {
-                stickValues[SW1] = !stickValues[SW1];
-                ARMED = stickValues[SW1];
+                if (currentScreen == ELRS_MENU || currentScreen == CHANNEL_MENU) {
+                    navigate = 5; // AUX1 confirms the current menu operation
+                } else {
+                    stickValues[SW1] = !stickValues[SW1];
+                    ARMED = stickValues[SW1];
+                }
             }
         }
     }
@@ -851,7 +859,6 @@ void getDigitalInputs(){
                 stickValues[SW3] = !stickValues[SW3]; // Toggle AUX3
             } else if (pressDuration >= BTN_SHORT_PRESS) {
                 stickValues[SW2] = !stickValues[SW2]; // Toggle AUX2
-                navigate = 5; // Joystick button pressed
             }
         }
     }

@@ -99,6 +99,7 @@ struct HandsetSettings {
     bool reverse[4];            // 四主通道反向标志：索引对应 A/E/T/R，true=反向
     uint8_t limit[4];           // 四主通道行程限制：0-100%，索引对应 A/E/T/R
     uint8_t expo[4];            // 四主通道指数曲线：0-100%，索引对应 A/E/T/R，改善手感线性度
+    int8_t trim[4];             // 主通道微调（CRSF 通道单位），索引对应 A/E/T/R
 
     // Differential mixer settings; channel numbers are 1-12 (CRSF CH1-CH12).
     uint8_t mixMode;              // 0=Off, 1=Differential, 2=Custom (reserved)

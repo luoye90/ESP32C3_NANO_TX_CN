@@ -11,6 +11,7 @@ static const UiTranslation UI_TRANSLATIONS[] = {
     {"Long Press", "长按时间"}, {"Volt Scale", "电压校准"},
     {"Ail/Roll", "副翼/横滚"}, {"Ele/Pitch", "升降/俯仰"},
     {"Throttle", "油门"}, {"Rud/Yaw", "方向/偏航"},
+    {"Thr Trim", "油门微调"}, {"Yaw Trim", "方向微调"},
     {"Center Throt", "油门居中"}, {"Ail Reverse", "副翼反向"},
     {"Ail Limit", "副翼行程"}, {"Ail Expo", "副翼指数"},
     {"Ele Reverse", "升降反向"}, {"Ele Limit", "升降行程"},

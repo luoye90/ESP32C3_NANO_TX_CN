@@ -35,7 +35,7 @@ int ParamCollection::getParamSlot(uint8_t id) {
     }
     
     // 2. 分配新槽位
-    if (paramCount < CRSF_MAX_PARAMS) {
+    if (paramCount < PARAM_COLLECTION_CAPACITY) {
         int freshSlot = paramCount;
         params[freshSlot].id = id;
         // 零初始化所有字段，防止残留数据导致 UI 异常
