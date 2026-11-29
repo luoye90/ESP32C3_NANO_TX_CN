@@ -202,6 +202,7 @@ public:
    void crsfSendQueuedCommand();                               // 从队列取出并发送一条命令
    void crsfReadTelemetry();                                   // 读取串口数据并解析入队
    uint32_t crsfNextInterval();                                // 获取下一帧发送间隔(us)
+   bool hasActiveTelemetryLink(uint32_t now) const;
 
 private:
    // ---- 私有属性 ----

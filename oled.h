@@ -56,7 +56,10 @@ void clearScreen();
 void nextScreen();
 
 static void updateLogicalDisplayArea(uint8_t logicalTileX, uint8_t logicalTileY, uint8_t logicalTileW, uint8_t logicalTileH);
-void drawHomeScreen(float voltage, bool aircraftVoltageMode, int telemetryState, uint8_t uplinkLQ, int16_t channels[],int16_t minChannelValue,int16_t maxChannelValue);
+void drawHomeScreen(float batteryVoltage, float aircraftVoltage, bool aircraftVoltageValid,
+                    bool telemetryConnected, int16_t uplinkRssiDbm, bool btJoystickActive,
+                    uint8_t channelMode, int16_t channels[],
+                    int16_t minChannelValue, int16_t maxChannelValue);
 void drawElrsStatsScreen(const ELRS& elrs);
 void drawChannelOutputsScreen(int16_t channels[], int16_t min, int16_t max);
 void drawBtJoystickScreen(bool btJoystickActive);
@@ -72,6 +75,7 @@ void animateEditValue(const ParamCollection& menu);
 void drawScrollingPopupText(const char* text, int textX, int textY, int displayAreaWidth);
 void drawPopup(const ParamCollection& menu);
 int  navigateMenu(ParamCollection &menu, uint8_t direction);
+bool enterHandsetSettingEdit(Handset& handset, const char* label);
 void handleNavigation(int navigate, Handset& handset, ELRS& elrs, bool& toggleBtJoystick, bool& startCalibration );
 void drawModelFinderScreen(int raw, int avg, int strength);
 

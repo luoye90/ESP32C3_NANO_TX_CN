@@ -201,6 +201,11 @@ void CRSF::crsfParseLinkStatsPacket(uint8_t rxBuffer[]) {
   linkStats.downlinkSNR   = (int8_t)rxBuffer[12];  // 下行信噪比
 }
 
+bool CRSF::hasActiveTelemetryLink(uint32_t now) const {
+  return telemetryActive && linkStats.uplinkLQ > 0 &&
+         (now - lastLinkStatsFrameTime <= 1000);
+}
+
 // ==================== 解析 ELRS 同步包（CRSFShot 时序对齐）====================
 // 帧类型: ELRS_RADIO_ID (0x3A)，子类型: CRSF_SUBTYPE_OPENTX_SYNC (0x10)
 // 用于让手台精确对齐 ELRS 的帧发送时序，减少抖动

@@ -107,7 +107,6 @@ void getDigitalInputs();
 void checkGestureSetting();
 bool checkStickMove();
 void playTone(uint8_t timesPerSecond);
-void blinkLED(int ledPin, uint16_t blinkRate);
 void stickMenuNavigation();
 void statusDisplay();
 void logData();
@@ -130,7 +129,6 @@ ELRS elrsClass(crsfClass);
 // -----------------------------------------------------------------------------------------------------
 void calibrationLoad();
 void calibrationSave();
-void calibrationChirp(uint8_t times);
 bool calibrationRun();
 
 
@@ -217,29 +215,6 @@ void calibrationLoad() {
 
 }
 
-//Flash LED and beep for (times)
-
-// times: 闪烁/鸣叫次数
-// ===== 校准提示: LED闪烁 + 蜂鸣器鸣叫 =====
-void calibrationChirp(uint8_t times) {
-    
-    digitalWrite(DIGITAL_PIN_LED, HIGH);
-    delay(500);
-    digitalWrite(DIGITAL_PIN_LED, LOW);
-    delay(500);
-
-    for (uint8_t i = 0; i < times; i++) {
-        //tone(DIGITAL_PIN_BUZZER,5000,100);
-        digitalWrite(DIGITAL_PIN_LED, HIGH);
-        delay(100);
-        //digitalWrite(DIGITAL_PIN_BUZZER, LOW);
-        digitalWrite(DIGITAL_PIN_LED, LOW);
-        delay(100);
-    }
-    digitalWrite(DIGITAL_PIN_LED, LOW);
-}
-
-
 // 返回: true=校准进行中/完成, false=因ARMED状态被拒绝
 // 完成后自动保存到NVS
 // 阶段2(满行程): 给用户15秒时间将每个摇杆推到各个方向极限，记录min/max
@@ -259,7 +234,6 @@ bool calibrationRun() {
     while(cal_reset<1){
     Serial.println("Starting Calibration");
     drawCalibrationScreen(1,0);  // OLED display update
-    calibrationChirp(2);    // start calibration
     calibrationTimerStart = millis();
     calValues.rightXMin = 65535;
     calValues.rightXMax = 0;
@@ -306,9 +280,6 @@ bool calibrationRun() {
         Serial.print(" Rudder Center:");
         Serial.print(calValues.leftXMid);
         Serial.println();
-
-        blinkLED(DIGITAL_PIN_LED, 1000);  // Slow flash while centering
-        
     }
     // 15 seconds for moving sticks
     else if (currentMillis > (calibrationTimerStart + CALIB_CENT_TMO) && currentMillis <  (calibrationTimerStart + CALIB_MOVE_TMO)){
@@ -366,8 +337,6 @@ bool calibrationRun() {
         Serial.print(" Max:");
         Serial.print(calValues.leftYMax);
         Serial.println();
-
-        blinkLED(DIGITAL_PIN_LED, 100);  // Fast flash while moving to limits
     }
     else {
         Serial.println("Calibration Done");  
@@ -377,7 +346,6 @@ bool calibrationRun() {
 
         cal_reset = 0;
         calibrationRequested = false;
-        calibrationChirp(3);    // ok
         lastScreen = CALIBRATION;
     }
     return true;
@@ -401,12 +369,20 @@ bool calibrationRun() {
 void getAnalogInputs() {
     // Read Voltage
     rawValues.voltage = analogRead(ANALOG_PIN_VOLTAGE);
-    if (transmitter.globalSettings.voltageScale > 0) { // Prevent divide by zero possibility
-        batteryVoltage = (float)rawValues.voltage / transmitter.globalSettings.voltageScale;
+    const uint16_t voltageScale = transmitter.globalSettings.voltageScale > 0
+        ? transmitter.globalSettings.voltageScale
+        : VOLTAGE_SCALE;
+    const float measuredBatteryVoltage = (float)rawValues.voltage / voltageScale;
+    static bool voltageFilterInitialized = false;
+    static float filteredBatteryVoltage = 0.0f;
+    if (!voltageFilterInitialized) {
+        filteredBatteryVoltage = measuredBatteryVoltage;
+        voltageFilterInitialized = true;
+    } else {
+        // 1/16 IIR smoothing suppresses single-sample ADC noise.
+        filteredBatteryVoltage += (measuredBatteryVoltage - filteredBatteryVoltage) * 0.0625f;
     }
-    else {
-        batteryVoltage = (float)rawValues.voltage / VOLTAGE_SCALE;
-    }
+    batteryVoltage = filteredBatteryVoltage;
 
 
     // 1. Read raw 12-bit ADC values (0 - 4095)
@@ -772,11 +748,25 @@ void mapChannels() {
 // 2. 左摇杆按键/ARM开关
 // 1. 板载按键(短按/长按)
 // 处理所有数字输入设备:
+static void saveHandsetEditAndReturnHome() {
+    transmitter.saveGlobalSettings();
+    menuState = MENU_BROWSE;
+    currentScreen = MAIN_PAGE;
+    navigate = 0;
+}
+
 // ===== 数字输入处理 =====
 void getDigitalInputs(){
     /*
      * Handle digital input
      */
+    static bool shortcutEditActive = false;
+    if (shortcutEditActive &&
+        (currentScreen != CHANNEL_MENU || menuState != MENU_EDIT)) {
+        shortcutEditActive = false;
+    }
+    const bool shortcutEditWasActive = shortcutEditActive;
+    bool shortcutSavedThisScan = false;
     
     // ESP32-C3 Built in Button  板载按键
     static uint32_t buttonPressedTime = 0;
@@ -800,7 +790,7 @@ void getDigitalInputs(){
     
 
    // Left Joystick / ARM input
-// GPIO7（AUX1/CH5）：按键模式或两档滑动开关模式
+// GPIO10（AUX1/CH5）：按键模式或两档滑动开关模式
 
 #ifdef ARM_MODE_BUTTON
 
@@ -815,16 +805,27 @@ void getDigitalInputs(){
             unsigned long pressDuration = millis() - aux1PressedTime;
             aux1PressedTime = 0;
 
-            if (pressDuration >= transmitter.globalSettings.auxLongPress) {
-                if (!ARMED) {
-                    // 保留原来的长按处理位置
-                }
-            } else if (pressDuration >= BTN_SHORT_PRESS) {
-                if (currentScreen == ELRS_MENU || currentScreen == CHANNEL_MENU) {
+            if (pressDuration >= BTN_SHORT_PRESS &&
+                pressDuration < transmitter.globalSettings.auxLongPress) {
+                if (shortcutEditWasActive &&
+                    currentScreen == CHANNEL_MENU && menuState == MENU_EDIT) {
+                    saveHandsetEditAndReturnHome();
+                    shortcutEditActive = false;
+                    shortcutSavedThisScan = true;
+                } else if (currentScreen == ELRS_MENU || currentScreen == CHANNEL_MENU) {
                     navigate = 5; // AUX1 confirms the current menu operation
                 } else {
                     stickValues[SW1] = !stickValues[SW1];
                     ARMED = stickValues[SW1];
+                }
+            } else if (pressDuration >= transmitter.globalSettings.auxLongPress) {
+                if (currentScreen == MAIN_PAGE && !shortcutSavedThisScan) {
+                    if (!enterHandsetSettingEdit(transmitter, "Thr Limit")) {
+                        Serial.println("CH5 shortcut target not found: Thr Limit");
+                    } else {
+                        shortcutEditActive = true;
+                        navigate = 0;
+                    }
                 }
             }
         }
@@ -843,7 +844,7 @@ void getDigitalInputs(){
 
 #endif
 
-    // Right Joystick/Aux2/3 button 右摇杆按键/AUX2/AUX3开关
+    // CH6 辅助按键与 CH7 独立按键
     static uint32_t aux2PressedTime = 0;
     if (digitalRead(DIGITAL_PIN_SWITCH_AUX2) == LOW) {
         if (aux2PressedTime == 0)
@@ -852,14 +853,40 @@ void getDigitalInputs(){
         if (aux2PressedTime> 0) {  // pressStartTime is non-zero
             unsigned long pressDuration = millis() - aux2PressedTime;
             aux2PressedTime = 0;
-            if (pressDuration >= transmitter.globalSettings.auxLongPress) {
-                //if (!ARMED) {
-                   // Not armed, long press - initiate menu? TBD
-                //}
-                stickValues[SW3] = !stickValues[SW3]; // Toggle AUX3
-            } else if (pressDuration >= BTN_SHORT_PRESS) {
-                stickValues[SW2] = !stickValues[SW2]; // Toggle AUX2
+            if (pressDuration >= BTN_SHORT_PRESS &&
+                pressDuration < transmitter.globalSettings.auxLongPress) {
+                if (shortcutEditWasActive &&
+                    currentScreen == CHANNEL_MENU && menuState == MENU_EDIT) {
+                    saveHandsetEditAndReturnHome();
+                    shortcutEditActive = false;
+                    shortcutSavedThisScan = true;
+                } else if (!shortcutSavedThisScan) {
+                    stickValues[SW2] = !stickValues[SW2]; // Toggle AUX2
+                }
+            } else if (pressDuration >= transmitter.globalSettings.auxLongPress) {
+                if (currentScreen == MAIN_PAGE && !shortcutSavedThisScan) {
+                    if (!enterHandsetSettingEdit(transmitter, "Yaw Trim")) {
+                        Serial.println("CH6 shortcut target not found: Yaw Trim");
+                    } else {
+                        shortcutEditActive = true;
+                        navigate = 0;
+                    }
+                }
             }
+        }
+    }
+
+    // CH7 专用按键，仅短按切换。
+    static uint32_t aux3PressedTime = 0;
+    if (digitalRead(DIGITAL_PIN_SWITCH_AUX3) == LOW) {
+        if (aux3PressedTime == 0)
+            aux3PressedTime = millis();
+    } else if (aux3PressedTime > 0) {
+        unsigned long pressDuration = millis() - aux3PressedTime;
+        aux3PressedTime = 0;
+        if (pressDuration >= BTN_SHORT_PRESS &&
+            pressDuration < transmitter.globalSettings.auxLongPress) {
+            stickValues[SW3] = !stickValues[SW3];
         }
     }
 }
@@ -946,60 +973,28 @@ void playTone(uint8_t timesPerSecond) {
 }
 
 
-// 参数: ledPin=LED引脚号, blinkRate=闪烁间隔(ms)
-// 非阻塞式LED闪烁(使用millis()计时，不占用CPU)
-// ===== LED闪烁控制 =====
-void blinkLED(int ledPin, uint16_t blinkRate) {
-    static uint8_t ledState = LOW;
-    static uint32_t previousLedMillis = 0;
-    uint32_t currentMillis = millis();
-
-    if (currentMillis - previousLedMillis >= blinkRate) {
-        previousLedMillis = currentMillis;     // save the last time you blinked the LED
-        ledState ^= 1;                      // if the LED is off turn it on and vice-versa
-        digitalWrite(ledPin, ledState);
-    }
-}
-
-
-// Flash Led and play buzzer depending on current state
-
 // 屏幕刷新率: 已武装且非蓝牙模式时2Hz，其他情况10Hz
 // 4. 导航事件处理(菜单操作)
 // 3. OLED屏幕刷新(根据当前屏幕类型绘制不同界面)
 // 2. 蜂鸣器提示
-// 1. LED状态指示(信号强度/电池低电压/USB供电/油门空闲警告)
 // 综合处理:
 // ===== 状态显示与系统管理 =====
 void statusDisplay(){
     static int avg = -120;
     int raw = -120;
     int strength = 0;
-    char* type;
-
     if (currentScreen == MODEL_FINDER) {
-        // If we are on the model finder screen, prioritize the LED display to show current state
-        // Calculations from https://github.com/iamsunilchahal/edgetx-lua-scripts-bw/blob/main/SCRIPTS/TOOLS/ELRS_Finder.lua
         raw = crsfClass.telemetryActive ? crsfClass.linkStats.uplinkRssi1 : -120;
-        // Exponential moving average for stability
-        avg = 0.8 * avg + 0.2 * (raw);
+        avg = 0.8 * avg + 0.2 * raw;
+        strength = constrain((avg + 110) * (100 / 70), 0, 100);
+    }
 
-        // Map avg (~-110..-40) to 0..100 “strength”
-        strength = constrain( (avg + 110) * (100/(70)), 0, 100 );    // -110→0, -40→100
-
-        uint16_t period = constrain (1200 - (strength * 10), 100, 1200); // ticks (10ms each): 120→1.2s, 10→0.1s
-        blinkLED(DIGITAL_PIN_LED, period);
-
-    } else if (batteryVoltage < WARNING_VOLTAGE && batteryVoltage >= BEEPING_VOLTAGE) {
-        blinkLED(DIGITAL_PIN_LED, 500);
-    }else if(batteryVoltage < BEEPING_VOLTAGE && batteryVoltage >= ON_USB){
-        blinkLED(DIGITAL_PIN_LED, 250);
+    if (batteryVoltage < BEEPING_VOLTAGE && batteryVoltage >= ON_USB) {
         playTone(2);
     }
 
     // check stick idle timer
     if (checkThrottleIdleTimeout() == true){
-        blinkLED(DIGITAL_PIN_LED, 100);
         playTone(5);
     }
 
@@ -1012,7 +1007,6 @@ void statusDisplay(){
         navigate = 0; // Reset navigation
     }
 
-    int connectionState = 0;
     uint32_t currentTime = millis();
     static uint32_t lastScreenUpdateTime = 0;
     // 主页和通道输出页都显示实时摇杆/通道位置，统一固定约 30 FPS。
@@ -1026,31 +1020,17 @@ void statusDisplay(){
         
         switch (currentScreen) {
             case MAIN_PAGE: {     
-                // 0 = ELRS not connected, 1 = Telemetry Active, 4 = BT Joystick mode
-                connectionState = (crsfClass.telemetryActive) ? 1 : 0;
-                connectionState = (btJoystickModeActive) ? 4 : connectionState;
-
-                // 每 3 秒在遥控器本机电压与飞机回传电压之间切换。
-                // 本机 batteryVoltage 的 ADC 采样/校正和所有报警逻辑保持不变。
-                static uint32_t lastVoltageDisplaySwitch = 0;
-                static bool showAircraftVoltage = false;
-                static bool voltageDisplayTimerStarted = false;
-                if (!voltageDisplayTimerStarted) {
-                    lastVoltageDisplaySwitch = currentTime;
-                    voltageDisplayTimerStarted = true;
-                } else if (currentTime - lastVoltageDisplaySwitch >= 3000) {
-                    showAircraftVoltage = !showAircraftVoltage;
-                    lastVoltageDisplaySwitch = currentTime;
-                }
-
                 bool aircraftVoltageFresh = crsfClass.aircraftBatteryValid &&
                     (currentTime - crsfClass.lastAircraftBatteryTime < 3000);
-                float displayVoltage = batteryVoltage;
-                if (showAircraftVoltage) {
-                    displayVoltage = aircraftVoltageFresh ? crsfClass.aircraftVoltage : -1.0f;
-                }
-                drawHomeScreen(displayVoltage, showAircraftVoltage, connectionState,
-                               crsfClass.linkStats.uplinkLQ, stickValues, ADC_MIN, ADC_MAX);
+                bool telemetryConnected = crsfClass.hasActiveTelemetryLink(currentTime);
+                int16_t activeRssi = (crsfClass.linkStats.activeAntenna == 0)
+                    ? crsfClass.linkStats.uplinkRssi1
+                    : crsfClass.linkStats.uplinkRssi2;
+                drawHomeScreen(batteryVoltage, crsfClass.aircraftVoltage,
+                               aircraftVoltageFresh, telemetryConnected,
+                               activeRssi, btJoystickModeActive,
+                               transmitter.globalSettings.channelMode,
+                               stickValues, ADC_MIN, ADC_MAX);
                 break;
             }
             case ELRS_STATS: 
@@ -1148,8 +1128,7 @@ void logData(){
 // 9. 初始化OLED显示屏
 // 8. 加载全局设置
 // 7. 加载校准数据
-// 6. 配置LED为输出
-// 5. 配置开关/按键引脚为上拉输入
+// 6. 配置开关/按键引脚为上拉输入
 // 4. 配置摇杆引脚为输入模式
 // 3. 设置衰减为11dB(0-3.3V全量程)
 // 2. 设置ADC为12位分辨率(0-4095)
@@ -1176,17 +1155,12 @@ void setup()
 
     pinMode(DIGITAL_PIN_SWITCH_ARM, INPUT_PULLUP);
     pinMode(DIGITAL_PIN_SWITCH_AUX2, INPUT_PULLUP);
-
-    pinMode(DIGITAL_PIN_LED, OUTPUT);    // LED
+    pinMode(DIGITAL_PIN_SWITCH_AUX3, INPUT_PULLUP);
     //pinMode(DIGITAL_PIN_BUZZER, OUTPUT); // BUZZER
     pinMode(DIGITAL_PIN_BUTTON, INPUT_PULLUP);
     
     calibrationLoad();
     transmitter.loadGlobalSettings(true);
-    
-    // passive buzzer, no startup tone
-    // digitalWrite(DIGITAL_PIN_BUZZER, HIGH); //BUZZER OFF
-    digitalWrite(DIGITAL_PIN_LED, LOW); // LED ON
     
     // Initialize OLED
     initDisplay();

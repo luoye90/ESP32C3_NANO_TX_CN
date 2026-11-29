@@ -104,100 +104,155 @@ void nextScreen() {
     }
 }
 
-void drawHomeScreen(float voltage, bool aircraftVoltage, int telemetryState,
-                    uint8_t uplinkLQ, int16_t channels[],
+void drawHomeScreen(float batteryVoltage, float aircraftVoltage, bool aircraftVoltageValid,
+                    bool telemetryConnected, int16_t uplinkRssiDbm, bool btJoystickActive,
+                    uint8_t channelMode, int16_t channels[],
                     int16_t minChannelValue, int16_t maxChannelValue) {
-    // 每次从空白画布重新绘制主页，再一次性发送整张画面。
-    // 这样 R0/R2 都不依赖局部刷新区域的坐标换算。
     display.clearBuffer();
     display.setDrawColor(1);
 
-    // ==========================================
-    // 1. TOP LEFT: BATTERY VOLTAGE
-    // ==========================================
+    // 第一行左侧始终显示遥控器本机电池电压。
     display.setFont(u8g2_font_logisoso16_tf);
-    display.setCursor(6 + OLED_X_OFFSET, 16 + OLED_Y_OFFSET);
-    const bool aircraftVoltageUnavailable = aircraftVoltage && voltage < 1.0f;
-    if (aircraftVoltageUnavailable) {
-        display.print("--");
-    } else {
-        display.print(voltage, 1);
+    display.setCursor(4 + OLED_X_OFFSET, 16 + OLED_Y_OFFSET);
+    display.print(batteryVoltage, 1);
+
+    display.setFont(u8g2_font_tiny5duo_tf);
+    display.setCursor(display.getCursorX() + 2, 16 + OLED_Y_OFFSET);
+    display.print("v");
+
+    // 第一行右侧每秒切换一次遥测 RSSI 与飞机电池电压。
+    static bool showRssi = true;
+    static bool telemetryDisplayTimerStarted = false;
+    static uint32_t lastTelemetryDisplaySwitch = 0;
+    const uint32_t currentTime = millis();
+    if (!telemetryDisplayTimerStarted) {
+        lastTelemetryDisplaySwitch = currentTime;
+        telemetryDisplayTimerStarted = true;
+    } else if (currentTime - lastTelemetryDisplaySwitch >= 1000) {
+        showRssi = !showRssi;
+        lastTelemetryDisplaySwitch = currentTime;
     }
 
-    if (!aircraftVoltageUnavailable) {
-        display.setFont(u8g2_font_tiny5duo_tf);
-        display.setCursor(display.getCursorX() + 2, 10 + OLED_Y_OFFSET);
-        display.print("v");
+    if (telemetryConnected) {
+        char telemetryValue[12];
+        const char* telemetryUnit = nullptr;
+        const uint8_t* valueFont = u8g2_font_logisoso16_tf;
+        const bool showingRssi = showRssi && uplinkRssiDbm < 0;
+        if (showRssi && !showingRssi) {
+            telemetryValue[0] = '\0';
+        } else if (showingRssi) {
+            snprintf(telemetryValue, sizeof(telemetryValue), "%d",
+                     -static_cast<int>(uplinkRssiDbm));
+            telemetryUnit = "d";
+        } else if (!aircraftVoltageValid || aircraftVoltage < 1.0f) {
+            snprintf(telemetryValue, sizeof(telemetryValue), "--");
+        } else {
+            const int32_t voltageTenths = (int32_t)(aircraftVoltage * 10.0f + 0.5f);
+            snprintf(telemetryValue, sizeof(telemetryValue), "%ld.%ld",
+                     (long)(voltageTenths / 10), (long)(voltageTenths % 10));
+            telemetryUnit = "v";
+        }
+
+        display.setFont(valueFont);
+        int16_t valueWidth = display.getStrWidth(telemetryValue);
+        int16_t signWidth = 0;
+        if (showingRssi) {
+            display.setFont(u8g2_font_tiny5duo_tf);
+            signWidth = display.getStrWidth("-") + 1;
+        }
+        int16_t unitWidth = 0;
+        if (telemetryUnit) {
+            display.setFont(u8g2_font_tiny5duo_tf);
+            unitWidth = display.getStrWidth(telemetryUnit);
+        }
+        int16_t valueX = OLED_X_OFFSET + OLED_WIDTH -
+                         signWidth - valueWidth - unitWidth;
+
+        // Keep the telemetry reading clear of the local battery value.
+        if (showingRssi && valueX < OLED_X_OFFSET + 40) {
+            valueFont = u8g2_font_6x10_tr;
+            display.setFont(valueFont);
+            valueWidth = display.getStrWidth(telemetryValue);
+            display.setFont(u8g2_font_tiny5duo_tf);
+            signWidth = display.getStrWidth("-") + 1;
+            valueX = OLED_X_OFFSET + OLED_WIDTH -
+                     signWidth - valueWidth - unitWidth;
+        }
+        if (showingRssi) {
+            display.setFont(u8g2_font_tiny5duo_tf);
+            display.drawStr(valueX, OLED_Y_OFFSET + 14, "-");
+        }
+        display.setFont(valueFont);
+        display.drawStr(valueX + signWidth, OLED_Y_OFFSET + 16, telemetryValue);
+        if (telemetryUnit) {
+            display.setFont(u8g2_font_tiny5duo_tf);
+            display.drawStr(valueX + signWidth + valueWidth,
+                            OLED_Y_OFFSET + 16, telemetryUnit);
+        }
+    } else if (!telemetryConnected) {
+        if (btJoystickActive) {
+            display.setFont(u8g2_font_open_iconic_embedded_2x_t);
+            display.drawStr(OLED_X_OFFSET + 47, OLED_Y_OFFSET + 16, "J");
+        }
     }
 
-    // ==========================================
-    // 2. TOP RIGHT: LINK / TELEMETRY STATUS
-    // ==========================================
-    uint8_t bars = 0;
-    if (telemetryState == 1) {
-        if (uplinkLQ > 75) bars = 4;
-        else if (uplinkLQ > 50) bars = 3;
-        else if (uplinkLQ > 25) bars = 2;
-        else if (uplinkLQ > 0) bars = 1;
-
-        if (bars >= 1) display.drawBox(45 + OLED_X_OFFSET, 11 + OLED_Y_OFFSET, 3, 3);
-        if (bars >= 2) display.drawBox(52 + OLED_X_OFFSET, 8 + OLED_Y_OFFSET, 3, 6);
-        if (bars >= 3) display.drawBox(59 + OLED_X_OFFSET, 4 + OLED_Y_OFFSET, 3, 10);
-        if (bars >= 4) display.drawBox(66 + OLED_X_OFFSET, 0 + OLED_Y_OFFSET, 3, 14);
-    } else if (telemetryState == 0) {
-        display.drawBox(47 + OLED_X_OFFSET, 6 + OLED_Y_OFFSET, 8, 2);
-        display.drawBox(59 + OLED_X_OFFSET, 6 + OLED_Y_OFFSET, 8, 2);
-    } else if (telemetryState == 4) {
-        display.setFont(u8g2_font_open_iconic_embedded_2x_t);
-        display.drawStr(OLED_X_OFFSET + 47, OLED_Y_OFFSET + 16, "J");
+    // 第二行左侧显示当前模式对应的油门与方向摇杆。
+    uint8_t throttleInput = LEFTY;
+    uint8_t steeringInput = LEFTX;
+    switch (channelMode) {
+        case 1:
+            throttleInput = RIGHTY;
+            steeringInput = LEFTX;
+            break;
+        case 2:
+            throttleInput = LEFTY;
+            steeringInput = LEFTX;
+            break;
+        case 3:
+            throttleInput = RIGHTY;
+            steeringInput = RIGHTX;
+            break;
+        case 4:
+            throttleInput = LEFTY;
+            steeringInput = RIGHTX;
+            break;
     }
 
-    if (telemetryState == 2 || telemetryState == 3) {
-        display.drawXBM(45 + OLED_X_OFFSET, 0 + OLED_Y_OFFSET, 8, 10, bt_logo_8x10);
+    const int16_t boxSize = 22;
+    const int16_t boxX = OLED_X_OFFSET + 5;
+    const int16_t boxY = OLED_Y_OFFSET + 18;
+    display.drawFrame(boxX, boxY, boxSize, boxSize);
+
+    const int16_t steeringValue = constrain(channels[steeringInput],
+                                             minChannelValue, maxChannelValue);
+    const int16_t throttleValue = constrain(channels[throttleInput],
+                                             minChannelValue, maxChannelValue);
+    const int16_t stickX = map(steeringValue, minChannelValue, maxChannelValue,
+                               boxX + 1, boxX + boxSize - 2);
+    const int16_t stickY = map(throttleValue, minChannelValue, maxChannelValue,
+                               boxY + boxSize - 2, boxY + 1);
+    display.drawBox(stickX - 1, stickY - 1, 2, 2);
+
+    // 第二行右侧显示三路按钮通道状态。
+    const uint8_t buttonInputs[] = {SW1, SW2, SW3};
+    const char* buttonLabels[] = {"CH5: ", "CH6: ", "CH7: "};
+    const int16_t buttonX = OLED_X_OFFSET + 37;
+    const int16_t buttonY[] = {
+        OLED_Y_OFFSET + 25, OLED_Y_OFFSET + 32, OLED_Y_OFFSET + 39
+    };
+    display.setFont(u8g2_font_5x7_tr);
+    for (uint8_t i = 0; i < 3; i++) {
+        display.drawStr(buttonX, buttonY[i], buttonLabels[i]);
+        const int16_t iconX = buttonX + display.getStrWidth(buttonLabels[i]) + 2;
+        if (channels[buttonInputs[i]] != 0) {
+            display.drawLine(iconX, buttonY[i] - 2, iconX + 1, buttonY[i]);
+            display.drawLine(iconX + 1, buttonY[i], iconX + 4, buttonY[i] - 4);
+        } else {
+            display.drawLine(iconX, buttonY[i] - 4, iconX + 4, buttonY[i]);
+            display.drawLine(iconX + 4, buttonY[i] - 4, iconX, buttonY[i]);
+        }
     }
 
-    // ==========================================
-    // 3. CENTER: GIMBAL CROSSHAIR BOXES
-    // ==========================================
-    const uint8_t boxSize = 22;
-    const uint8_t leftBoxX = 12;
-    const uint8_t rightBoxX = 40;
-    const uint8_t boxesY = 18;
-
-    display.drawFrame(leftBoxX + OLED_X_OFFSET, boxesY + OLED_Y_OFFSET, boxSize, boxSize);
-    display.drawFrame(rightBoxX + OLED_X_OFFSET, boxesY + OLED_Y_OFFSET, boxSize, boxSize);
-
-    uint8_t leftX = map(channels[0], minChannelValue, maxChannelValue,
-                        leftBoxX + 1, leftBoxX + boxSize - 2);
-    uint8_t leftY = map(channels[1], minChannelValue, maxChannelValue,
-                        boxesY + boxSize - 2, boxesY + 1);
-    uint8_t rightX = map(channels[2], minChannelValue, maxChannelValue,
-                         rightBoxX + 1, rightBoxX + boxSize - 2);
-    uint8_t rightY = map(channels[3], minChannelValue, maxChannelValue,
-                         boxesY + boxSize - 2, boxesY + 1);
-
-    display.drawBox(leftX - 1 + OLED_X_OFFSET, leftY - 1 + OLED_Y_OFFSET, 2, 2);
-    display.drawBox(rightX - 1 + OLED_X_OFFSET, rightY - 1 + OLED_Y_OFFSET, 2, 2);
-
-    // ==========================================
-    // 4. SIDES: AUX SWITCH INDICATORS
-    // ==========================================
-    display.drawLine(4 + OLED_X_OFFSET, 18 + OLED_Y_OFFSET,
-                     4 + OLED_X_OFFSET, 38 + OLED_Y_OFFSET);
-    uint8_t aux1Y = (channels[4] == 0) ? 36 : 16;
-    display.drawBox(2 + OLED_X_OFFSET, aux1Y + OLED_Y_OFFSET, 5, 3);
-
-    display.drawLine(68 + OLED_X_OFFSET, 18 + OLED_Y_OFFSET,
-                     68 + OLED_X_OFFSET, 26 + OLED_Y_OFFSET);
-    uint8_t aux2Y = (channels[5] == 0) ? 24 : 16;
-    display.drawBox(66 + OLED_X_OFFSET, aux2Y + OLED_Y_OFFSET, 5, 3);
-
-    display.drawLine(68 + OLED_X_OFFSET, 30 + OLED_Y_OFFSET,
-                     68 + OLED_X_OFFSET, 38 + OLED_Y_OFFSET);
-    uint8_t aux3Y = (channels[6] == 0) ? 36 : 28;
-    display.drawBox(66 + OLED_X_OFFSET, aux3Y + OLED_Y_OFFSET, 5, 3);
-
-    // 主页唯一一次刷新：R0/R2 均发送完整 framebuffer。
     display.sendBuffer();
     lastScreen = currentScreen;
 }
@@ -607,6 +662,22 @@ void animateEditValue(const ParamCollection& menu) {
     }    
 }
 
+bool enterHandsetSettingEdit(Handset& handset, const char* label) {
+    ParamCollection& menu = handset.handsetSettingsMenu;
+    const int paramIndex = menu.findParamByLabel(label);
+    if (paramIndex < 0) return false;
+
+    menu.selectedParam = static_cast<uint8_t>(paramIndex);
+    menu.editParam();
+    menuState = MENU_EDIT;
+    currentScreen = CHANNEL_MENU;
+    activeMenuAnimation = 0;
+    activeEditAnimation = 0;
+    prevEditValue = menu.editValue;
+    currentEditValue = menu.editValue;
+    return true;
+}
+
 // Copy of the previous drawScrollingMenuValue - since the popup may be getting displayed over such a menu item we need to track this state separately
 void drawScrollingPopupText(const char* text, int textX, int textY, int displayAreaWidth) {
     int textWidth = getUiTextWidth(text);
@@ -692,10 +763,10 @@ int navigateMenu(ParamCollection &menu, uint8_t direction) {
             nextMenuAnimation = 0;
             switch (direction) {
                 case 1:
-                    nextMenuAnimation = menu.prevInFolder();
+                    nextMenuAnimation = menu.nextInFolder();
                     break;
                 case 2:
-                    nextMenuAnimation = menu.nextInFolder();
+                    nextMenuAnimation = menu.prevInFolder();
                     break;
                 case 3:
                     nextMenuAnimation = menu.exitFolder();
